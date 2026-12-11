@@ -1,4 +1,4 @@
-name: jusnity-lab-d154-main
+name: jusnity-lab-d154-solution
 
 services:
   db:
@@ -9,12 +9,9 @@ services:
       POSTGRES_PASSWORD: demo_pg_root_pass_change_me
     volumes:
       - ./db/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
-    # Weakness: a maintenance port for the DB is still published, and the DB joins the
-    # same public-facing network as the gateway (no network separation).
-    ports:
-      - "127.0.0.1:${LAB_DB_PORT:-23721}:5432"
+    # Fix (layer 2): no published port; the DB lives only on the internal backend network.
     networks:
-      - lab_public
+      - lab_backend
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d lab_portal"]
       interval: 2s
@@ -24,15 +21,16 @@ services:
   app:
     build: ./app
     environment:
-      LAB_CONFIG_FILE: /srv/portal/.env
+      LAB_CONFIG_FILE: /run/lab-config/app.env
     volumes:
-      # Weakness: the app reads its settings from inside the web root.
-      - ./webroot:/srv/portal:ro
+      # Fix (layer 1): settings come from outside the web root, mounted into the app only.
+      - ./config/app.env:/run/lab-config/app.env:ro
     depends_on:
       db:
         condition: service_healthy
     networks:
-      - lab_public
+      - lab_app
+      - lab_backend
 
   gateway:
     image: nginx:1.27-alpine
@@ -45,6 +43,11 @@ services:
       - "127.0.0.1:${LAB_PORT:-23720}:8080"
     networks:
       - lab_public
+      - lab_app
 
 networks:
   lab_public:
+  lab_app:
+    internal: true
+  lab_backend:
+    internal: true
