@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ja" data-lab="jusnity-doc-portal-lab">
+<head>
+<meta charset="utf-8">
+<title>教材用ダウンロードポータル（架空）</title>
+<link rel="stylesheet" href="/assets/portal.css">
+</head>
+<body>
+<main>
+  <h1>教材用ダウンロードポータル（架空）</h1>
+  <p>取引先が自社あての請求書・納品書の PDF を取得する教材用の画面です。データはすべて架空です。</p>
+  <form id="login">
+    <label>メールアドレス <input name="email" type="email" autocomplete="username"></label>
+    <label>パスワード <input name="password" type="password" autocomplete="current-password"></label>
+    <button type="submit">ログイン</button>
+  </form>
+  <ul id="docs"></ul>
+</main>
+<script>
+document.getElementById("login").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  const r = await fetch("/api/login", {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({email: f.get("email"), password: f.get("password")})});
+  const list = document.getElementById("docs");
+  list.textContent = "";
+  if (!r.ok) { list.textContent = "ログインできませんでした"; return; }
+  const {token} = await r.json();
+  const d = await (await fetch("/api/documents", {headers: {Authorization: "Bearer " + token}})).json();
+  for (const it of d.items) {
+    const li = document.createElement("li");
+    li.textContent = it.doc_no + " " + it.title;
+    list.appendChild(li);
+  }
+});
+</script>
+</body>
+</html>
