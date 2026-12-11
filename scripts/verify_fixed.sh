@@ -260,6 +260,7 @@ def login(email, pw):
 
 for email, pw in (("taro.yamada@example.invalid", "Sample-Pass-2026"),
                   ("hanako.sato@example.invalid", "Sample-Pass-2026"),
+                  ("ichiro.suzuki@example.invalid", "Lab-Suzuki-0003"),
                   ("misaki.ito@example.invalid", "Lab-Staff-0004")):
     st, body = login(email, pw)
     if st != 200 or not json.loads(body).get("token"):
@@ -281,7 +282,7 @@ if st != 200 or not body.startswith(b"%PDF-"):
 st, body = call("/api/documents/201/pdf", token=token)
 if st != 404:
     sys.exit(f"FAIL: another company's PDF returned {st}, expected 404")
-print("PASS [3b]: 3 valid logins 200, 3 invalid logins 401 with one generic body, own list/PDF OK, other company's PDF 404.")
+print("PASS [3b]: 4 valid logins 200, 3 invalid logins 401 with one generic body, own list/PDF OK, other company's PDF 404.")
 PY
 
 echo "=== [4] Layer 4: probes and failed logins are recorded 1:1 without secrets; the app can only append ==="
@@ -298,10 +299,24 @@ for path in "/.env" "/.git/config" "/config/app.env" "/backup-${rand}/.env"; do
     exit 1
   fi
 done
+# Also verify NUL-byte path sanitization directly against FastAPI (Nginx rejects %00 with 400).
+docker compose exec -T app python3 - <<'PY'
+import http.client, sys
+conn = http.client.HTTPConnection("127.0.0.1", 8000, timeout=5)
+try:
+    conn.request("GET", "/.env%00.html")
+    r = conn.getresponse()
+    r.read()
+    if r.status != 404:
+        sys.exit(f"FAIL: expected direct app GET /.env%00.html to return 404, got {r.status}")
+finally:
+    conn.close()
+PY
 wrong_body="{\"email\":\"taro.yamada@example.invalid\",\"password\":\"Wrong-${rand}\"}"
 unknown_body="{\"email\":\"probe-${rand}@example.invalid\",\"password\":\"Wrong-${rand}\"}"
+nul_body="{\"email\":\"nul-${rand}\\u0000@example.invalid\",\"password\":\"Wrong-${rand}\"}"
 good_body='{"email":"taro.yamada@example.invalid","password":"Sample-Pass-2026"}'
-for body in "$wrong_body" "$unknown_body"; do
+for body in "$wrong_body" "$unknown_body" "$nul_body"; do
   code="$(curl -s -o /dev/null -w '%{http_code}' -m 10 -H 'Content-Type: application/json' -d "$body" "${BASE_URL}/api/login")"
   if [[ "$code" != "401" ]]; then
     echo "FAIL: expected 401 for a failed login, got ${code}" >&2
@@ -334,8 +349,10 @@ expected = [
     ("sensitive_path_probe", "/.git/config"),
     ("sensitive_path_probe", "/config/app.env"),
     ("sensitive_path_probe", f"/backup-{rand}/.env"),
+    ("sensitive_path_probe", "/.env\\x00.html"),
     ("login_failed", "taro.yamada@example.invalid"),
     ("login_failed", f"probe-{rand}@example.invalid"),
+    ("login_failed", f"nul-{rand}\\x00@example.invalid"),
 ]
 actual = [(r["event_type"], r["target"]) for r in rows]
 if actual != expected:
@@ -345,7 +362,7 @@ if any(not r.get("source_ip") for r in rows):
 for secret in (f"Wrong-{rand}", "Sample-Pass-2026", "lab_portal_rotated_pw_2026", "DB_PASSWORD"):
     if secret in raw:
         sys.exit("FAIL: a password or DB credential leaked into security_events")
-print(f"PASS [4a]: {len(rows)} events matched 1:1 (4 probes, 2 failed logins), normal traffic added none, no secrets stored.")
+print(f"PASS [4a]: {len(rows)} events matched 1:1 (5 probes incl. NUL, 3 failed logins incl. NUL), normal traffic added none, no secrets stored.")
 PY
 docker compose exec -T app python3 - <<'PY'
 import sys
